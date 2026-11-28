@@ -35,6 +35,7 @@ Etapa "Empacotando com PyInstaller"
     --clean `
     --icon assets\app.ico `
     --add-data "assets\app.ico;assets" `
+    --add-data "assets\logo_jsl.png;assets" `
     --exclude-module PIL `
     --exclude-module numpy `
     --exclude-module pandas

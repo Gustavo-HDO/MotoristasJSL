@@ -17,8 +17,10 @@ from .core import (DOC_POR_CHAVE, DOCUMENTOS, JANELA_PADRAO, Alerta, Leitura, Pe
                    ler_planilha)
 from .dialogos import DialogoRenovacoes, DialogoRenovar, DialogoWhatsApp
 from .renovacoes import ArmazemRenovacoes, Renovacao, aplicar
-from .tema import (BG, BORDA, CORES, PRIMARIA, PRIMARIA_ATIVA, SUAVE, SUPERFICIE, TEXTO,
-                   WHATSAPP, WHATSAPP_ATIVO)
+from .tema import (BG, BORDA, CABECALHO_TABELA, CABECALHO_TABELA_ATIVO, CORES, CREDITOS,
+                   JSL_CINZA, JSL_VERMELHO, PRIMARIA, PRIMARIA_ATIVA, PRIMARIA_DESABILITADA,
+                   RODAPE, RODAPE_TEXTO, SELECAO, SUAVE, SUPERFICIE, TEXTO, WHATSAPP,
+                   WHATSAPP_ATIVO, asset)
 
 INTERVALO_VERIFICACAO_MS = 30_000  # checa se a planilha mudou
 
@@ -110,7 +112,7 @@ class Aplicativo:
 
     # ------------------------------------------------------------ setup
     def _configurar_janela(self) -> None:
-        self.root.title(NOME_APP)
+        self.root.title(f"{NOME_APP} · JSL")
         self.root.configure(bg=BG)
         self.root.minsize(980, 560)
         geo = self.config.get("geometria")
@@ -137,6 +139,7 @@ class Aplicativo:
             "legenda": tkfont.Font(family=familia, size=10),
             "negrito": tkfont.Font(family=familia, size=10, weight="bold"),
             "vazio": tkfont.Font(family=familia, size=13),
+            "rodape": tkfont.Font(family=familia, size=9),
         }
         altura = padrao.metrics("linespace") + 12
 
@@ -156,7 +159,7 @@ class Aplicativo:
         st.configure("Primario.TButton", background=PRIMARIA, foreground="white",
                      bordercolor=PRIMARIA, lightcolor=PRIMARIA, darkcolor=PRIMARIA)
         st.map("Primario.TButton",
-               background=[("active", PRIMARIA_ATIVA), ("disabled", "#9DB5D6")],
+               background=[("active", PRIMARIA_ATIVA), ("disabled", PRIMARIA_DESABILITADA)],
                foreground=[("disabled", "white")])
         st.configure("WhatsApp.TButton", background=WHATSAPP, foreground="white",
                      bordercolor=WHATSAPP, lightcolor=WHATSAPP, darkcolor=WHATSAPP)
@@ -175,11 +178,11 @@ class Aplicativo:
         st.configure("TSpinbox", padding=4, fieldbackground=SUPERFICIE, bordercolor=BORDA)
         st.configure("Treeview", background=SUPERFICIE, fieldbackground=SUPERFICIE,
                      foreground=TEXTO, rowheight=altura, bordercolor=BORDA, borderwidth=0)
-        st.map("Treeview", background=[("selected", PRIMARIA)],
+        st.map("Treeview", background=[("selected", SELECAO)],
                foreground=[("selected", "white")])
-        st.configure("Treeview.Heading", background="#E9EDF2", foreground=TEXTO,
+        st.configure("Treeview.Heading", background=CABECALHO_TABELA, foreground=TEXTO,
                      font=self.fontes["negrito"], relief="flat", padding=(8, 6))
-        st.map("Treeview.Heading", background=[("active", "#DDE3EA")])
+        st.map("Treeview.Heading", background=[("active", CABECALHO_TABELA_ATIVO)])
         st.configure("Status.TLabel", background=SUPERFICIE, foreground=SUAVE,
                      padding=(14, 5))
 
@@ -187,8 +190,14 @@ class Aplicativo:
         # Cabeçalho ------------------------------------------------------
         topo = tk.Frame(self.root, bg=SUPERFICIE, highlightthickness=0)
         topo.pack(fill="x")
-        tk.Frame(self.root, bg=BORDA, height=1).pack(fill="x")
-        textos = tk.Frame(topo, bg=SUPERFICIE, padx=20, pady=12)
+        tk.Frame(self.root, bg=JSL_VERMELHO, height=3).pack(fill="x")  # faixa da marca
+        self.logo = self._carregar_logo()
+        if self.logo:
+            tk.Label(topo, image=self.logo, bg=SUPERFICIE).pack(side="left", padx=(20, 0),
+                                                                pady=12)
+            tk.Frame(topo, bg=BORDA, width=1).pack(side="left", fill="y", padx=(18, 0),
+                                                   pady=14)
+        textos = tk.Frame(topo, bg=SUPERFICIE, padx=18, pady=12)
         textos.pack(side="left")
         tk.Label(textos, text=NOME_APP, font=self.fontes["titulo"], bg=SUPERFICIE,
                  fg=TEXTO).pack(anchor="w")
@@ -220,7 +229,7 @@ class Aplicativo:
         # Cartões de resumo ---------------------------------------------
         cartoes = ttk.Frame(corpo)
         cartoes.pack(fill="x")
-        self.c_total = Cartao(cartoes, "Motoristas/veículos com pendência", PRIMARIA,
+        self.c_total = Cartao(cartoes, "Motoristas/veículos com pendência", JSL_CINZA,
                               self.fontes)
         self.c_vencido = Cartao(cartoes, "Documentos vencidos",
                                 CORES[Situacao.VENCIDO][0], self.fontes)
@@ -341,6 +350,13 @@ class Aplicativo:
                                    style="Primario.TButton", command=self.escolher_arquivo)
         self.bt_vazio.pack()
 
+        # Rodapé com créditos ------------------------------------------
+        rodape = tk.Frame(self.root, bg=RODAPE, padx=16, pady=6)
+        rodape.pack(fill="x", side="bottom", before=corpo)
+        for i, texto in enumerate(CREDITOS):
+            tk.Label(rodape, text=texto, bg=RODAPE, fg=RODAPE_TEXTO,
+                     font=self.fontes["rodape"]).pack(side="left" if i == 0 else "right")
+
         # Barra de status ------------------------------------------------
         self.status = ttk.Label(self.root, text="", style="Status.TLabel", anchor="w")
         self.status.pack(fill="x", side="bottom", before=corpo)
@@ -349,6 +365,19 @@ class Aplicativo:
         self._atualizar_rotulos_janela()
         self._atualizar_subtitulo()
         self._habilitar(False)
+
+    def _carregar_logo(self) -> tk.PhotoImage | None:
+        """Logo da JSL com ~40 px de altura (ajustado à escala da tela)."""
+        arquivo = asset("logo_jsl.png")
+        if not arquivo.exists():
+            return None
+        try:
+            img = tk.PhotoImage(master=self.root, file=str(arquivo))
+        except tk.TclError:
+            return None
+        alvo = 40 * self.root.winfo_fpixels("1i") / 96
+        fator = max(1, round(img.height() / alvo))
+        return img.subsample(fator) if fator > 1 else img
 
     def _atalhos(self) -> None:
         self.root.bind("<Control-o>", lambda e: self.escolher_arquivo())
@@ -927,8 +956,7 @@ def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     _ativar_dpi()
     root = tk.Tk()
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    icone = base / "assets" / "app.ico"
+    icone = asset("app.ico")
     if icone.exists():
         try:
             root.iconbitmap(default=str(icone))
