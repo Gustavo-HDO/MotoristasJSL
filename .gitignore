@@ -1,0 +1,16 @@
+# Build
+.venv*/
+build/
+dist/
+*.spec
+assets/app.ico
+
+# Python
+__pycache__/
+*.pyc
+
+# Planilhas e relatórios têm dados pessoais (CPF, telefones): nunca versionar
+*.xlsx
+*.xlsm
+*.xls
+*.csv
