@@ -39,8 +39,8 @@ def exportar_xlsx(alertas: list[tuple[Alerta, list]], destino: str | Path,
     total = 0
     for alerta, pendencias in alertas:
         r = alerta.registro
-        nota = nota_de(r) if nota_de else ""
         for p in pendencias:
+            nota = nota_de(r, p.chave) if nota_de else ""
             ws.append([r.nome or "—", r.cpf, r.placa, r.operacao, r.secao, r.linha,
                        p.documento, p.vencimento, p.dias, descrever_prazo(p.dias),
                        p.situacao.rotulo, p.observacao, nota])

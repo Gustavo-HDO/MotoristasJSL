@@ -302,7 +302,7 @@ class Aplicativo:
                                    command=self.whatsapp)
         self.bt_renovar.pack(side="right")
         self.bt_whats.pack(side="right", padx=(0, 8))
-        self.bt_nota = ttk.Button(acoes, text="Nota…", command=self.editar_nota)
+        self.bt_nota = ttk.Button(acoes, text="Nota do documento…", command=self.editar_nota)
         self.bt_nota.pack(side="right", padx=(0, 8))
 
         # Tabela ---------------------------------------------------------
@@ -345,7 +345,7 @@ class Aplicativo:
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Renovar…", command=self.renovar)
         self.menu.add_command(label="Enviar WhatsApp…", command=self.whatsapp)
-        self.menu.add_command(label="Adicionar / editar nota…", command=self.editar_nota)
+        self.menu.add_command(label="Nota do documento…", command=self.editar_nota)
         self.menu.add_separator()
         self.menu.add_command(label="Copiar", command=self.copiar_selecao)
         self.menu.add_separator()
@@ -541,9 +541,9 @@ class Aplicativo:
             r = a.registro
             if operacao != "Todas" and r.operacao != operacao:
                 continue
-            nota = self.notas.obter(r)
+            textos_notas = " ".join(n.texto for n in self.notas.do_registro(r).values())
             busca = f"{r.nome} {r.placa} {r.secao} {r.cpf} {_digitos(r.cpf)} " \
-                    f"{nota.texto if nota else ''}".lower()
+                    f"{textos_notas}".lower()
             if termo and termo not in busca:
                 continue
             pend = [p for p in a.pendencias if documento == "Todos" or p.documento == documento]
@@ -586,8 +586,8 @@ class Aplicativo:
             "situacao": lambda x: (x[1][0].situacao, x[1][0].dias),
             "obs": lambda x: x[1][0].observacao,
             "cpf": lambda x: x[0].registro.cpf,
-            "notas": lambda x: (self._texto_nota(x[0].registro) == "",
-                                self._texto_nota(x[0].registro).lower()),
+            "notas": lambda x: (not self.notas.do_registro(x[0].registro),
+                                self._resumo_notas(x[0].registro, x[1])),
         }
         chave = chaves.get(col, chaves["prazo"])
         self.visiveis.sort(key=lambda x: (chave(x), x[0].rotulo.lower()), reverse=inverso)
@@ -616,13 +616,14 @@ class Aplicativo:
                 "", "end", text=f"  {a.rotulo}", open=True, tags=("grupo",),
                 values=(r.cpf, r.placa, local, pior.vencimento.strftime("%d/%m/%Y"),
                         descrever_prazo(pior.dias), f"● {pior.situacao.rotulo}",
-                        resumo, self._texto_nota(r)))
+                        resumo, self._resumo_notas(r, pend)))
             self._itens[pai] = (a, None)
             for p in pend:
                 filho = self.tree.insert(
                     pai, "end", text=f"      {p.documento}", tags=(p.situacao.name,),
                     values=("", "", "", p.vencimento.strftime("%d/%m/%Y"),
-                            descrever_prazo(p.dias), p.situacao.rotulo, p.observacao, ""))
+                            descrever_prazo(p.dias), p.situacao.rotulo, p.observacao,
+                            self._texto_nota(r, p.chave)))
                 self._itens[filho] = (a, p)
         self._restaurar_selecao(selecionado)
         self._selecao_mudou()
@@ -667,7 +668,7 @@ class Aplicativo:
         from .exportar import exportar_xlsx
         try:
             n = exportar_xlsx(self.visiveis, destino, hoje, self._janela(),
-                              lambda reg: self._texto_nota(reg))
+                              self._texto_nota)
         except PermissionError:
             messagebox.showerror(NOME_APP, "Não foi possível salvar: o arquivo está aberto "
                                  "em outro programa ou a pasta não permite gravação.",
@@ -830,78 +831,96 @@ class Aplicativo:
             exibidas = list(self.COLUNAS)
         return f"#{exibidas.index(nome) + 1}"
 
-    def _texto_nota(self, reg) -> str:
-        nota = self.notas.obter(reg)
+    def _texto_nota(self, reg, documento: str) -> str:
+        nota = self.notas.obter(reg, documento)
         return nota.texto.replace("\n", " ") if nota else ""
 
+    def _resumo_notas(self, reg, pendencias) -> str:
+        """Texto da linha do motorista: a nota, se houver só uma, ou quantas são."""
+        textos = [self._texto_nota(reg, p.chave) for p in pendencias]
+        textos = [t for t in textos if t]
+        if not textos:
+            return ""
+        return textos[0] if len(pendencias) == 1 else f"{len(textos)} nota(s) nos documentos"
+
     def editar_nota(self) -> None:
-        """Abre um campo sobre a célula "Notas" da linha do motorista."""
+        """Abre um campo sobre a célula "Notas" da linha do documento selecionado."""
         sel = self.tree.selection()
         if not sel or sel[0] not in self._itens:
             return
         self._fechar_editor_nota(salvar=True)
-        pai = self.tree.parent(sel[0]) or sel[0]
-        alerta, _ = self._itens[pai]
-        self.tree.see(pai)
+        iid = sel[0]
+        alerta, pend = self._itens[iid]
+        if pend is None:
+            filhos = self.tree.get_children(iid)
+            if len(filhos) != 1:
+                self.tree.item(iid, open=True)
+                self._status("Selecione o documento (ASO, CNH, CRLV…) na linha de baixo para "
+                             "escrever a nota dele.")
+                return
+            iid = filhos[0]
+            alerta, pend = self._itens[iid]
+            self.tree.selection_set(iid)
+        self.tree.see(iid)
         self.tree.update_idletasks()
-        caixa = self.tree.bbox(pai, "notas")
+        caixa = self.tree.bbox(iid, "notas")
         if not caixa:  # coluna fora da área visível: rola até ela
             self.tree.xview_moveto(1.0)
             self.tree.update_idletasks()
-            caixa = self.tree.bbox(pai, "notas")
+            caixa = self.tree.bbox(iid, "notas")
         if not caixa:
             return
         x, y, largura, altura = caixa
-        var = tk.StringVar(value=self._texto_nota(alerta.registro))
+        var = tk.StringVar(value=self._texto_nota(alerta.registro, pend.chave))
         editor = ttk.Entry(self.tree, textvariable=var)
         editor.place(x=x, y=y, width=largura, height=altura)
         editor.focus_set()
         editor.icursor("end")
         editor.select_range(0, "end")
         editor.registro = alerta.registro
+        editor.pendencia = pend
         editor.var = var
         editor.bind("<Return>", lambda e: self._fechar_editor_nota(salvar=True))
         editor.bind("<Escape>", lambda e: self._fechar_editor_nota(salvar=False))
         editor.bind("<FocusOut>", lambda e: self._fechar_editor_nota(salvar=True))
         self._editor_nota = editor
-        self._status("Digite a nota e tecle Enter para salvar (Esc cancela). Ela vai como "
-                     "anotação nas células dos documentos ao baixar a planilha atualizada.")
+        self._status(f"Nota do {pend.documento}: digite e tecle Enter para salvar (Esc "
+                     f"cancela). Na planilha atualizada ela aparece na célula desse documento.")
 
     def _fechar_editor_nota(self, salvar: bool) -> None:
         editor, self._editor_nota = self._editor_nota, None
         if editor is None:
             return
         texto = editor.var.get().strip()
-        reg = editor.registro
+        reg, pend = editor.registro, editor.pendencia
         editor.destroy()
-        if salvar and texto != self._texto_nota(reg):
-            self.notas.definir(reg, texto)
+        if salvar and texto != self._texto_nota(reg, pend.chave):
+            self.notas.definir(reg, pend.chave, texto)
             self.aplicar_filtros()
-            nome = (reg.nome or reg.placa).title()
-            self._status(f"Nota de {nome} salva." if texto else f"Nota de {nome} apagada.")
+            quem = f"{pend.documento} de {(reg.nome or reg.placa).title()}"
+            self._status(f"Nota salva: {quem}." if texto else f"Nota apagada: {quem}.")
         self.tree.focus_set()
 
     def _notas_para_planilha(self) -> dict[tuple[str, str], str]:
-        """(aba, célula) -> texto, nas células dos documentos em alerta de quem tem nota."""
-        por_celula: dict[tuple[str, str], list[str]] = {}
+        """(aba, célula) -> texto: cada nota vai na célula da data do próprio documento."""
+        por_celula: dict[tuple[str, str], list[tuple[str, str]]] = {}
         for a in self.alertas:
-            nota = self.notas.obter(a.registro)
-            if not nota:
-                continue
-            base = f"{nota.texto}\n(anotado em {nota.data})" if nota.data else nota.texto
             for p in a.pendencias:
+                nota = self.notas.obter(a.registro, p.chave)
                 ref = a.registro.celulas.get(p.chave)
-                if not ref:
+                if not nota or not ref:
                     continue
-                # Documento do veículo pode ser a mesma célula de dois motoristas
-                # (célula mesclada): identifica de quem é cada nota.
-                texto = base
-                if DOC_POR_CHAVE[p.chave].do_veiculo and a.registro.nome:
-                    texto = f"{a.registro.nome.title()}: {base}"
+                texto = f"{nota.texto}\n(anotado em {nota.data})" if nota.data else nota.texto
                 lista = por_celula.setdefault((a.registro.operacao, ref), [])
-                if texto not in lista:
-                    lista.append(texto)
-        return {k: "\n\n".join(v) for k, v in por_celula.items()}
+                if all(t != texto for _, t in lista):
+                    lista.append(((a.registro.nome or "").title(), texto))
+        resultado = {}
+        for chave, lista in por_celula.items():
+            if len(lista) == 1:
+                resultado[chave] = lista[0][1]
+            else:  # célula mesclada de dois motoristas do mesmo veículo
+                resultado[chave] = "\n\n".join(f"{nome}: {t}" if nome else t for nome, t in lista)
+        return resultado
 
     # ------------------------------------------------------------ WhatsApp
     def whatsapp(self) -> None:

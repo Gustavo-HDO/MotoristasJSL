@@ -21,12 +21,14 @@ Seguradora do veículo, CRLV, Opacidade e ruído e Cronotacógrafo (CRONO).
   ASO, seguradoras, CRLV e opacidade, 1 ano; toxicológico, 2 anos e 6 meses; crono, 2 anos;
   CNH, 10 anos. Nos documentos do veículo, a renovação pode valer também para os outros
   motoristas da mesma placa.
-- **Notas** (última coluna da tabela): selecione o motorista e clique em **Nota…**, tecle
-  F2 ou dê duplo clique na coluna Notas. Digite, por exemplo, "vai renovar semana que vem",
-  e tecle Enter. As notas ficam guardadas no computador e também entram na busca.
-  Na planilha baixada, a nota aparece como anotação do Excel (ao passar o cursor) em cada
-  documento em alerta daquele motorista. Se a célula já tiver uma anotação da equipe,
-  o texto novo entra embaixo, sem apagar o que já existia.
+- **Notas** (última coluna da tabela): cada documento tem a sua. Selecione a linha do
+  documento (ex.: Exame toxicológico, embaixo do nome do motorista) e clique em
+  **Nota do documento…**, tecle F2 ou dê duplo clique na coluna Notas. Digite, por exemplo,
+  "vai renovar semana que vem", e tecle Enter. Na linha do motorista aparece quantas
+  notas ele tem. As notas ficam guardadas no computador e também entram na busca.
+  Na planilha baixada, cada nota vira uma anotação do Excel (o "post-it" que aparece ao
+  passar o cursor) na célula da data daquele documento. Se a célula já tiver uma anotação
+  da equipe, o texto novo entra embaixo, sem apagar o que já existia.
 - A coluna **CPF** fica entre o motorista e a placa, e a busca também encontra pelo CPF,
   com ou sem pontos.
 - **Baixar planilha atualizada…**: gera uma cópia da planilha original com as novas datas e as notas.

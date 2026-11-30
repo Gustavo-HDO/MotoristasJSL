@@ -179,17 +179,29 @@ class TestNotas(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_armazem_de_notas(self):
+    def test_armazem_de_notas_por_documento(self):
         from vencimentos.notas import ArmazemNotas
         reg = ler_planilha(self.arquivo).registros[0]
         arm = ArmazemNotas(self.pasta / "n.json")
-        arm.definir(reg, "  vai renovar semana que vem ")
+        arm.definir(reg, "toxicologico", "  vai renovar semana que vem ")
+        arm.definir(reg, "crlv", "pago, aguardando Detran")
         outra = ArmazemNotas(self.pasta / "n.json")
-        self.assertEqual(outra.obter(reg).texto, "vai renovar semana que vem")
+        self.assertEqual(outra.obter(reg, "toxicologico").texto, "vai renovar semana que vem")
+        self.assertEqual(outra.obter(reg, "crlv").texto, "pago, aguardando Detran")
+        self.assertIsNone(outra.obter(reg, "aso"))           # cada documento tem a sua
+        self.assertEqual(set(outra.do_registro(reg)), {"toxicologico", "crlv"})
         reg.linha = 50                       # a linha mudou de lugar: a nota continua
-        self.assertIsNotNone(outra.obter(reg))
-        outra.definir(reg, "")
-        self.assertIsNone(ArmazemNotas(self.pasta / "n.json").obter(reg))
+        self.assertIsNotNone(outra.obter(reg, "crlv"))
+        outra.definir(reg, "crlv", "")
+        self.assertIsNone(ArmazemNotas(self.pasta / "n.json").obter(reg, "crlv"))
+
+    def test_formato_antigo_e_ignorado(self):
+        from vencimentos.notas import ArmazemNotas
+        arquivo = self.pasta / "antigo.json"
+        arquivo.write_text('{"TOYOTA|joao|ABC": {"texto": "x", "aba": "TOYOTA", '
+                           '"nome": "JOAO", "placa": "ABC", "atualizado_em": "2026-11-30"}}',
+                           encoding="utf-8")
+        self.assertEqual(ArmazemNotas(arquivo).notas, {})
 
     def test_notas_viram_anotacoes_do_excel(self):
         destino = self.pasta / "com_notas.xlsx"
