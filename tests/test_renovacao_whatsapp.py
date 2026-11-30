@@ -94,6 +94,7 @@ class TestRenovacao(unittest.TestCase):
         self.assertEqual(joao.contato_proprietario, "11 99989-4357")
         self.assertEqual(pedro.contato_proprietario, "11 99989-4357")  # célula mesclada
         self.assertEqual(joao.celulas["aso"], "I2")
+        self.assertEqual(joao.cpf, "1")
         self.assertEqual(joao.originais["crlv"], "31/11/2026")
 
     def test_sugestoes(self):
@@ -125,7 +126,7 @@ class TestRenovacao(unittest.TestCase):
                 self._ren(joao, "crlv", date(2027, 11, 30)),
                 self._ren(pedro, "crlv", date(2027, 11, 30))]
         destino = self.pasta / "atualizada.xlsx"
-        self.assertEqual(gravar_planilha_atualizada(self.arquivo, destino, rens), 3)
+        self.assertEqual(gravar_planilha_atualizada(self.arquivo, destino, rens), (3, 0))
 
         antes, depois = load_workbook(self.arquivo)["TOYOTA"], load_workbook(destino)["TOYOTA"]
         diferentes = {c.coordinate for row in antes.iter_rows() for c in row
@@ -157,6 +158,58 @@ class TestRenovacao(unittest.TestCase):
         self.assertEqual(lidas, [ren])
         arm.salvar(self.arquivo, [])
         self.assertEqual(ArmazemRenovacoes(self.pasta / "r.json").listar(self.arquivo), [])
+
+
+
+class TestNotas(unittest.TestCase):
+    def setUp(self):
+        from openpyxl.comments import Comment
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self.tmp.name)
+        self.arquivo = self.pasta / "base.xlsx"
+        _planilha(self.arquivo)
+        # Segunda aba já com uma nota feita no Excel, como na planilha real.
+        wb = load_workbook(self.arquivo)
+        ws = wb.create_sheet("VALEO")
+        ws.append(["PLACA", "MOTORISTAS", "CPF", "ASO"])
+        ws.append(["XYZ9K87", "ANA LIMA", "123.456.789-00", datetime(2026, 11, 1)])
+        ws["D2"].comment = Comment("Rayna:\navisado dia 11/11", "Rayna")
+        wb.save(self.arquivo)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_armazem_de_notas(self):
+        from vencimentos.notas import ArmazemNotas
+        reg = ler_planilha(self.arquivo).registros[0]
+        arm = ArmazemNotas(self.pasta / "n.json")
+        arm.definir(reg, "  vai renovar semana que vem ")
+        outra = ArmazemNotas(self.pasta / "n.json")
+        self.assertEqual(outra.obter(reg).texto, "vai renovar semana que vem")
+        reg.linha = 50                       # a linha mudou de lugar: a nota continua
+        self.assertIsNotNone(outra.obter(reg))
+        outra.definir(reg, "")
+        self.assertIsNone(ArmazemNotas(self.pasta / "n.json").obter(reg))
+
+    def test_notas_viram_anotacoes_do_excel(self):
+        destino = self.pasta / "com_notas.xlsx"
+        notas = {("TOYOTA", "I2"): "vai renovar semana que vem",
+                 ("TOYOTA", "J2"): "CRLV <pago> & aguardando",
+                 ("VALEO", "D2"): "agendou para 05/12"}
+        self.assertEqual(gravar_planilha_atualizada(self.arquivo, destino, [], notas), (0, 3))
+        wb = load_workbook(destino)
+        self.assertEqual(wb["TOYOTA"]["I2"].comment.text,
+                         "Controle de Vencimentos:\nvai renovar semana que vem")
+        self.assertIn("CRLV <pago> & aguardando", wb["TOYOTA"]["J2"].comment.text)
+        valeo = wb["VALEO"]["D2"].comment.text
+        self.assertTrue(valeo.startswith("Rayna:\navisado dia 11/11"))   # nota antiga mantida
+        self.assertTrue(valeo.endswith("Controle de Vencimentos:\nagendou para 05/12"))
+        self.assertEqual(wb["TOYOTA"]["K2"].value, "=I2-TODAY()")
+
+        # Baixar de novo a partir da planilha já atualizada não duplica a nota.
+        de_novo = self.pasta / "de_novo.xlsx"
+        gravar_planilha_atualizada(destino, de_novo, [], {("VALEO", "D2"): "agendou para 05/12"})
+        self.assertEqual(load_workbook(de_novo)["VALEO"]["D2"].comment.text.count("agendou"), 1)
 
 
 if __name__ == "__main__":

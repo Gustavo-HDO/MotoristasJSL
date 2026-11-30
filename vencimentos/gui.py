@@ -16,6 +16,7 @@ from .core import (DOC_POR_CHAVE, DOCUMENTOS, JANELA_PADRAO, Alerta, Leitura, Pe
                    PlanilhaInvalida, Registro, Situacao, analisar, descrever_prazo,
                    ler_planilha)
 from .dialogos import DialogoRenovacoes, DialogoRenovar, DialogoWhatsApp
+from .notas import ArmazemNotas
 from .renovacoes import ArmazemRenovacoes, Renovacao, aplicar
 from .tema import (BG, BORDA, CABECALHO_TABELA, CABECALHO_TABELA_ATIVO, CORES, CREDITOS,
                    JSL_CINZA, JSL_VERMELHO, PRIMARIA, PRIMARIA_ATIVA, PRIMARIA_DESABILITADA,
@@ -77,7 +78,7 @@ class Cartao(tk.Frame):
 
 # ---------------------------------------------------------------- aplicativo
 class Aplicativo:
-    COLUNAS = ("placa", "operacao", "vencimento", "prazo", "situacao", "obs")
+    COLUNAS = ("cpf", "placa", "operacao", "vencimento", "prazo", "situacao", "obs", "notas")
 
     def __init__(self, root: tk.Tk, arquivo_inicial: str | None = None) -> None:
         self.root = root
@@ -85,6 +86,8 @@ class Aplicativo:
         self.leitura: Leitura | None = None      # como está no arquivo
         self.registros: list[Registro] = []      # com as renovações aplicadas
         self.armazem = ArmazemRenovacoes(_pasta_config() / "renovacoes.json")
+        self.notas = ArmazemNotas(_pasta_config() / "notas.json")
+        self._editor_nota: ttk.Entry | None = None
         self.renovacoes: list[Renovacao] = []    # registradas para a planilha atual
         self.renov_pendentes: list[Renovacao] = []
         self.renov_perdidas: list[Renovacao] = []
@@ -299,6 +302,8 @@ class Aplicativo:
                                    command=self.whatsapp)
         self.bt_renovar.pack(side="right")
         self.bt_whats.pack(side="right", padx=(0, 8))
+        self.bt_nota = ttk.Button(acoes, text="Nota…", command=self.editar_nota)
+        self.bt_nota.pack(side="right", padx=(0, 8))
 
         # Tabela ---------------------------------------------------------
         self.area = tk.Frame(corpo, bg=SUPERFICIE, highlightthickness=1,
@@ -306,13 +311,15 @@ class Aplicativo:
         self.area.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(self.area, columns=self.COLUNAS, selectmode="extended")
         cabecalhos = {
-            "#0": ("Motorista / documento", 330, True),
-            "placa": ("Placa", 95, False),
+            "#0": ("Motorista / documento", 300, True),
+            "cpf": ("CPF", 120, False),
+            "placa": ("Placa", 90, False),
             "operacao": ("Operação · seção", 210, False),
             "vencimento": ("Vencimento", 105, False),
             "prazo": ("Prazo", 140, False),
             "situacao": ("Situação", 115, False),
-            "obs": ("Observação", 260, True),
+            "obs": ("Observação", 200, True),
+            "notas": ("Notas", 240, True),
         }
         for col, (texto, largura, estica) in cabecalhos.items():
             self.tree.heading(col, text=texto, anchor="w",
@@ -331,10 +338,14 @@ class Aplicativo:
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._selecao_mudou())
         self.tree.bind("<Double-1>", self._duplo_clique)
         self.tree.bind("<Return>", lambda e: self.renovar())
+        self.tree.bind("<F2>", lambda e: self.editar_nota())
+        for ev in ("<MouseWheel>", "<Configure>", "<<TreeviewOpen>>", "<<TreeviewClose>>"):
+            self.tree.bind(ev, lambda e: self._fechar_editor_nota(salvar=True), add="+")
 
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Renovar…", command=self.renovar)
         self.menu.add_command(label="Enviar WhatsApp…", command=self.whatsapp)
+        self.menu.add_command(label="Adicionar / editar nota…", command=self.editar_nota)
         self.menu.add_separator()
         self.menu.add_command(label="Copiar", command=self.copiar_selecao)
         self.menu.add_separator()
@@ -530,7 +541,10 @@ class Aplicativo:
             r = a.registro
             if operacao != "Todas" and r.operacao != operacao:
                 continue
-            if termo and termo not in f"{r.nome} {r.placa} {r.secao}".lower():
+            nota = self.notas.obter(r)
+            busca = f"{r.nome} {r.placa} {r.secao} {r.cpf} {_digitos(r.cpf)} " \
+                    f"{nota.texto if nota else ''}".lower()
+            if termo and termo not in busca:
                 continue
             pend = [p for p in a.pendencias if documento == "Todos" or p.documento == documento]
             if pend:
@@ -571,6 +585,9 @@ class Aplicativo:
             "prazo": lambda x: x[1][0].dias,
             "situacao": lambda x: (x[1][0].situacao, x[1][0].dias),
             "obs": lambda x: x[1][0].observacao,
+            "cpf": lambda x: x[0].registro.cpf,
+            "notas": lambda x: (self._texto_nota(x[0].registro) == "",
+                                self._texto_nota(x[0].registro).lower()),
         }
         chave = chaves.get(col, chaves["prazo"])
         self.visiveis.sort(key=lambda x: (chave(x), x[0].rotulo.lower()), reverse=inverso)
@@ -597,15 +614,15 @@ class Aplicativo:
             resumo = pior.documento if len(pend) == 1 else f"{len(pend)} documentos"
             pai = self.tree.insert(
                 "", "end", text=f"  {a.rotulo}", open=True, tags=("grupo",),
-                values=(r.placa, local, pior.vencimento.strftime("%d/%m/%Y"),
+                values=(r.cpf, r.placa, local, pior.vencimento.strftime("%d/%m/%Y"),
                         descrever_prazo(pior.dias), f"● {pior.situacao.rotulo}",
-                        resumo))
+                        resumo, self._texto_nota(r)))
             self._itens[pai] = (a, None)
             for p in pend:
                 filho = self.tree.insert(
                     pai, "end", text=f"      {p.documento}", tags=(p.situacao.name,),
-                    values=("", "", p.vencimento.strftime("%d/%m/%Y"),
-                            descrever_prazo(p.dias), p.situacao.rotulo, p.observacao))
+                    values=("", "", "", p.vencimento.strftime("%d/%m/%Y"),
+                            descrever_prazo(p.dias), p.situacao.rotulo, p.observacao, ""))
                 self._itens[filho] = (a, p)
         self._restaurar_selecao(selecionado)
         self._selecao_mudou()
@@ -649,7 +666,8 @@ class Aplicativo:
             return
         from .exportar import exportar_xlsx
         try:
-            n = exportar_xlsx(self.visiveis, destino, hoje, self._janela())
+            n = exportar_xlsx(self.visiveis, destino, hoje, self._janela(),
+                              lambda reg: self._texto_nota(reg))
         except PermissionError:
             messagebox.showerror(NOME_APP, "Não foi possível salvar: o arquivo está aberto "
                                  "em outro programa ou a pasta não permite gravação.",
@@ -780,6 +798,7 @@ class Aplicativo:
         estado = ["!disabled"] if item else ["disabled"]
         self.bt_renovar.state(estado)
         self.bt_whats.state(estado)
+        self.bt_nota.state(estado)
         if not item:
             self.lbl_sel.configure(text="Selecione um motorista na lista para enviar "
                                         "WhatsApp ou registrar uma renovação.")
@@ -794,10 +813,95 @@ class Aplicativo:
 
     def _duplo_clique(self, evento) -> str | None:
         iid = self.tree.identify_row(evento.y)
+        if iid and self.tree.identify_column(evento.x) == self._coluna_id("notas"):
+            self.tree.selection_set(iid)
+            self.editar_nota()
+            return "break"
         if iid and self._itens.get(iid, (None, None))[1] is not None:
             self.renovar()
             return "break"
         return None
+
+    # ------------------------------------------------------------ notas
+    def _coluna_id(self, nome: str) -> str:
+        """'#N' usado pelo Treeview para a coluna (na ordem exibida)."""
+        exibidas = list(self.tree["displaycolumns"])
+        if exibidas == ["#all"]:
+            exibidas = list(self.COLUNAS)
+        return f"#{exibidas.index(nome) + 1}"
+
+    def _texto_nota(self, reg) -> str:
+        nota = self.notas.obter(reg)
+        return nota.texto.replace("\n", " ") if nota else ""
+
+    def editar_nota(self) -> None:
+        """Abre um campo sobre a célula "Notas" da linha do motorista."""
+        sel = self.tree.selection()
+        if not sel or sel[0] not in self._itens:
+            return
+        self._fechar_editor_nota(salvar=True)
+        pai = self.tree.parent(sel[0]) or sel[0]
+        alerta, _ = self._itens[pai]
+        self.tree.see(pai)
+        self.tree.update_idletasks()
+        caixa = self.tree.bbox(pai, "notas")
+        if not caixa:  # coluna fora da área visível: rola até ela
+            self.tree.xview_moveto(1.0)
+            self.tree.update_idletasks()
+            caixa = self.tree.bbox(pai, "notas")
+        if not caixa:
+            return
+        x, y, largura, altura = caixa
+        var = tk.StringVar(value=self._texto_nota(alerta.registro))
+        editor = ttk.Entry(self.tree, textvariable=var)
+        editor.place(x=x, y=y, width=largura, height=altura)
+        editor.focus_set()
+        editor.icursor("end")
+        editor.select_range(0, "end")
+        editor.registro = alerta.registro
+        editor.var = var
+        editor.bind("<Return>", lambda e: self._fechar_editor_nota(salvar=True))
+        editor.bind("<Escape>", lambda e: self._fechar_editor_nota(salvar=False))
+        editor.bind("<FocusOut>", lambda e: self._fechar_editor_nota(salvar=True))
+        self._editor_nota = editor
+        self._status("Digite a nota e tecle Enter para salvar (Esc cancela). Ela vai como "
+                     "anotação nas células dos documentos ao baixar a planilha atualizada.")
+
+    def _fechar_editor_nota(self, salvar: bool) -> None:
+        editor, self._editor_nota = self._editor_nota, None
+        if editor is None:
+            return
+        texto = editor.var.get().strip()
+        reg = editor.registro
+        editor.destroy()
+        if salvar and texto != self._texto_nota(reg):
+            self.notas.definir(reg, texto)
+            self.aplicar_filtros()
+            nome = (reg.nome or reg.placa).title()
+            self._status(f"Nota de {nome} salva." if texto else f"Nota de {nome} apagada.")
+        self.tree.focus_set()
+
+    def _notas_para_planilha(self) -> dict[tuple[str, str], str]:
+        """(aba, célula) -> texto, nas células dos documentos em alerta de quem tem nota."""
+        por_celula: dict[tuple[str, str], list[str]] = {}
+        for a in self.alertas:
+            nota = self.notas.obter(a.registro)
+            if not nota:
+                continue
+            base = f"{nota.texto}\n(anotado em {nota.data})" if nota.data else nota.texto
+            for p in a.pendencias:
+                ref = a.registro.celulas.get(p.chave)
+                if not ref:
+                    continue
+                # Documento do veículo pode ser a mesma célula de dois motoristas
+                # (célula mesclada): identifica de quem é cada nota.
+                texto = base
+                if DOC_POR_CHAVE[p.chave].do_veiculo and a.registro.nome:
+                    texto = f"{a.registro.nome.title()}: {base}"
+                lista = por_celula.setdefault((a.registro.operacao, ref), [])
+                if texto not in lista:
+                    lista.append(texto)
+        return {k: "\n\n".join(v) for k, v in por_celula.items()}
 
     # ------------------------------------------------------------ WhatsApp
     def whatsapp(self) -> None:
@@ -882,10 +986,11 @@ class Aplicativo:
             messagebox.showinfo(NOME_APP, "A planilha atualizada só pode ser gerada a partir "
                                 "de arquivos .xlsx.", parent=self.root)
             return
-        if not self.renov_pendentes:
-            messagebox.showinfo(NOME_APP, "Nenhuma renovação registrada ainda.\n\n"
-                                "Selecione um documento na lista e clique em “Renovar…”. "
-                                "Depois baixe a planilha para levar as novas datas a ela.",
+        notas = self._notas_para_planilha()
+        if not self.renov_pendentes and not notas:
+            messagebox.showinfo(NOME_APP, "Nenhuma renovação ou nota registrada ainda.\n\n"
+                                "Selecione um documento na lista e clique em “Renovar…” ou "
+                                "“Nota…”. Depois baixe a planilha para levar as alterações a ela.",
                                 parent=self.root)
             return
         hoje = date.today()
@@ -898,7 +1003,8 @@ class Aplicativo:
             return
         from .planilha_xlsx import ErroGravacao, gravar_planilha_atualizada
         try:
-            n = gravar_planilha_atualizada(self.caminho, destino, self.renov_pendentes)
+            n, n_notas = gravar_planilha_atualizada(self.caminho, destino,
+                                                    self.renov_pendentes, notas)
         except PermissionError:
             messagebox.showerror(NOME_APP, "Não foi possível salvar: o arquivo está aberto no "
                                  "Excel ou a pasta não permite gravação.", parent=self.root)
@@ -913,12 +1019,12 @@ class Aplicativo:
             aviso = (f"\n\nAtenção: {len(self.renov_perdidas)} renovação(ões) não entraram "
                      f"porque a linha não foi encontrada (veja em Renovações).")
         if sobrescreveu:
-            messagebox.showinfo(NOME_APP, f"Planilha original atualizada ({n} célula(s))."
-                                + aviso, parent=self.root)
+            messagebox.showinfo(NOME_APP, f"Planilha original atualizada: {n} data(s) e "
+                                f"{n_notas} nota(s)." + aviso, parent=self.root)
             self.carregar(self.caminho)
             return
         if messagebox.askyesno(NOME_APP, f"Planilha atualizada salva com {n} data(s) "
-                               f"renovada(s).{aviso}\n\nQuando essa planilha passar a ser a "
+                               f"renovada(s) e {n_notas} nota(s) nas células.{aviso}\n\nQuando essa planilha passar a ser a "
                                f"oficial, abra-a aqui: as renovações serão encerradas "
                                f"automaticamente.\n\nDeseja abrir o arquivo agora?",
                                parent=self.root):
@@ -931,7 +1037,7 @@ class Aplicativo:
                   self.bt_mais):
             b.state(estado)
         if not ativo:
-            for b in (self.bt_whats, self.bt_renovar):
+            for b in (self.bt_whats, self.bt_renovar, self.bt_nota):
                 b.state(["disabled"])
 
     def _status(self, texto: str) -> None:
@@ -941,6 +1047,10 @@ class Aplicativo:
         if self.root.state() == "normal":
             self.config.set("geometria", self.root.geometry())
         self.root.destroy()
+
+
+def _digitos(texto: str) -> str:
+    return "".join(c for c in texto if c.isdigit())
 
 
 def _ativar_dpi() -> None:

@@ -143,6 +143,7 @@ class Registro:
     corrigidas: dict[str, str] = field(default_factory=dict)  # chave -> texto original
     ilegiveis: dict[str, str] = field(default_factory=dict)   # parece data, mas não é
     contato: str = ""                 # celular do motorista
+    cpf: str = ""
     proprietario: str = ""
     contato_proprietario: str = ""
     #: chave do documento -> célula real na planilha (ex.: "M50"); em células
@@ -164,6 +165,7 @@ class Cabecalho:
     colunas: dict[str, int]          # chave do documento -> índice da coluna
     titulos: dict[str, str]          # chave do documento -> texto do cabeçalho
     col_contato: int | None = None
+    col_cpf: int | None = None
     col_proprietario: int | None = None
     col_contato_proprietario: int | None = None
 
@@ -260,6 +262,7 @@ def _detectar_cabecalho(linha: list[object], aba: str, num: int,
 
     # Contatos: "CONTATO MOTORISTA" / "CONTATO" logo após o CPF é do motorista;
     # o "CONTATO" depois de PROPRIETÁRIO (coluna J na aba TOYOTA) é do proprietário.
+    col_cpf = next((i for i, pal in palavras.items() if pal and pal[0] == "cpf"), None)
     col_prop = next((i for i, pal in palavras.items()
                      if pal and pal[0].startswith("propriet")), None)
     col_contato = col_contato_prop = None
@@ -279,7 +282,7 @@ def _detectar_cabecalho(linha: list[object], aba: str, num: int,
 
     return Cabecalho(aba, num, col_nome, col_placa, colunas,
                      {k: str(linha[c]).strip() for k, c in colunas.items()},
-                     col_contato, col_prop, col_contato_prop)
+                     col_contato, col_cpf, col_prop, col_contato_prop)
 
 
 def _detectar_grupos(linha: list[object]) -> dict[int, str]:
@@ -434,6 +437,7 @@ def _ler_registro(linha: list[object], cab: Cabecalho, aba: str, secao: str,
     placa = _texto(celula(cab.col_placa)).upper()
     reg = Registro(aba, secao, num, nome, placa,
                    contato=_texto(celula(cab.col_contato)),
+                   cpf=_texto(celula(cab.col_cpf)),
                    proprietario=_texto(celula(cab.col_proprietario)),
                    contato_proprietario=_texto(celula(cab.col_contato_proprietario)))
     for chave, col in cab.colunas.items():
